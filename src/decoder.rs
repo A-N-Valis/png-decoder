@@ -23,6 +23,13 @@ struct ChunkIndex {
     trns_index: Option<usize>,
 }
 
+#[derive(Debug)]
+pub enum TRNSChunk {
+    Greyscale(u16),
+    RGB([u16; 3]),
+    Indexed(Vec<u8>),
+}
+
 pub fn decoder(file_path: &Path) -> Result<()> {
     let mut file = File::open(file_path)?;
     validate_signature(&mut file)?;
@@ -36,7 +43,21 @@ pub fn decoder(file_path: &Path) -> Result<()> {
         .plte_index
         .map(|index| parse_plte(index, &parsed_chunks, &ihdr_chunk, &mut file))
         .transpose()?;
-    println!("{plte_chunk:#?}");
+    let plte_entry_count = plte_chunk.as_ref().map(|plte| plte.len());
+
+    let trns_chunk = chunk_index
+        .trns_index
+        .map(|index| {
+            parse_trns(
+                index,
+                &parsed_chunks,
+                &ihdr_chunk,
+                &mut file,
+                plte_entry_count,
+            )
+        })
+        .transpose()?;
+    println!("{trns_chunk:#?}");
 
     Ok(())
 }
@@ -287,4 +308,72 @@ fn parse_plte(
     }
 
     Ok(entries)
+}
+
+fn parse_trns(
+    trns_index: usize,
+    parsed_chunks: &[ChunkLayout],
+    ihdr_chunk: &IHDRChunk,
+    file: &mut File,
+    plte_entry_count: Option<usize>,
+) -> Result<TRNSChunk> {
+    let chunk = &parsed_chunks[trns_index];
+
+    if ihdr_chunk.color_type == 3 && chunk.chunk_length == 0 {
+        return Ok(TRNSChunk::Indexed(Vec::new()));
+    }
+
+    let Some(chunk_data_offset) = chunk.chunk_data_offset else {
+        bail!("tRNS chunk is missing its data offset");
+    };
+    file.seek(SeekFrom::Start(chunk_data_offset))?;
+
+    let mask = ((1u32 << ihdr_chunk.bit_depth) - 1) as u16;
+
+    match ihdr_chunk.color_type {
+        0 => {
+            if chunk.chunk_length != 2 {
+                bail!("Invalid image expected tRNS to be 2 bytes for color type 0");
+            }
+
+            let mut buffer = [0; 2];
+            file.read_exact(&mut buffer)?;
+
+            let gray_value = u16::from_be_bytes(buffer) & mask;
+            Ok(TRNSChunk::Greyscale(gray_value))
+        }
+        2 => {
+            if chunk.chunk_length != 6 {
+                bail!("Invalid image expected tRNS to be 6 bytes for color type 2");
+            }
+
+            let mut buffer = [0; 6];
+            file.read_exact(&mut buffer)?;
+
+            let rgb_value = [
+                u16::from_be_bytes(buffer[0..2].try_into()?) & mask,
+                u16::from_be_bytes(buffer[2..4].try_into()?) & mask,
+                u16::from_be_bytes(buffer[4..6].try_into()?) & mask,
+            ];
+
+            Ok(TRNSChunk::RGB(rgb_value))
+        }
+        3 => {
+            let Some(plte_entry_count) = plte_entry_count else {
+                bail!("Invalid image expected PLTE chunk in color type 3");
+            };
+
+            if chunk.chunk_length as usize > plte_entry_count {
+                bail!(
+                    "Invalid image found tRNS length to be greater than number of palette entries"
+                );
+            }
+
+            let mut alpha_values = vec![0; chunk.chunk_length as usize];
+            file.read_exact(&mut alpha_values)?;
+
+            Ok(TRNSChunk::Indexed(alpha_values))
+        }
+        _ => unreachable!(),
+    }
 }
