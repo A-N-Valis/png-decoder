@@ -1,5 +1,9 @@
 use anyhow::{Result, anyhow, bail};
-use std::{fs::File, io::Read, path::Path};
+use std::{
+    fs::File,
+    io::{Read, Seek, SeekFrom},
+    path::Path,
+};
 
 use crate::{
     crc::{self, update_crc},
@@ -13,6 +17,12 @@ pub struct ChunkLayout {
     pub chunk_data_offset: Option<u64>,
 }
 
+#[derive(Debug)]
+struct ChunkIndex {
+    plte_index: Option<usize>,
+    trns_index: Option<usize>,
+}
+
 pub fn decoder(file_path: &Path) -> Result<()> {
     let mut file = File::open(file_path)?;
     validate_signature(&mut file)?;
@@ -20,7 +30,13 @@ pub fn decoder(file_path: &Path) -> Result<()> {
     let parsed_chunks = parse_chunks(&mut file)?;
 
     let ihdr_chunk = parse_ihdr(&parsed_chunks, &mut file)?;
-    validate_chunk_structure(&parsed_chunks, &ihdr_chunk)?;
+    let chunk_index = validate_chunk_structure(&parsed_chunks, &ihdr_chunk)?;
+
+    let plte_chunk = chunk_index
+        .plte_index
+        .map(|index| parse_plte(index, &parsed_chunks, &ihdr_chunk, &mut file))
+        .transpose()?;
+    println!("{plte_chunk:#?}");
 
     Ok(())
 }
@@ -107,7 +123,10 @@ fn parse_chunks(file: &mut File) -> Result<Vec<ChunkLayout>> {
     Ok(parsed_chunks)
 }
 
-fn validate_chunk_structure(parsed_chunks: &[ChunkLayout], ihdr_chunk: &IHDRChunk) -> Result<()> {
+fn validate_chunk_structure(
+    parsed_chunks: &[ChunkLayout],
+    ihdr_chunk: &IHDRChunk,
+) -> Result<ChunkIndex> {
     let parsed_chunks_len = parsed_chunks.len();
 
     if parsed_chunks[parsed_chunks_len - 1].chunk_type != [b'I', b'E', b'N', b'D'] {
@@ -218,5 +237,54 @@ fn validate_chunk_structure(parsed_chunks: &[ChunkLayout], ihdr_chunk: &IHDRChun
         bail!("Invalid image found tRNS chunk with color type: {color_type}");
     }
 
-    Ok(())
+    Ok(ChunkIndex {
+        plte_index: plte_pos,
+        trns_index: trns_pos,
+    })
+}
+
+fn parse_plte(
+    plte_index: usize,
+    parsed_chunks: &[ChunkLayout],
+    ihdr_chunk: &IHDRChunk,
+    file: &mut File,
+) -> Result<Vec<[u8; 3]>> {
+    let chunk = &parsed_chunks[plte_index];
+    let chunk_length = chunk.chunk_length;
+
+    if chunk_length == 0 {
+        bail!("Invalid image expected PLTE chunk length to greater than zero");
+    }
+
+    if chunk_length % 3 != 0 {
+        bail!("Invalid image expected PLTE chunk length to be divisible by 3");
+    }
+
+    let bit_depth = ihdr_chunk.bit_depth;
+
+    let num_chunk_entries = (chunk_length / 3) as usize;
+    let max_chunk_entries = 1 << bit_depth;
+
+    if ihdr_chunk.color_type == 3 && num_chunk_entries > max_chunk_entries {
+        bail!("Invalid image PLTE chunk entries exceeds max chunk entries {max_chunk_entries}");
+    }
+
+    if num_chunk_entries > 256 {
+        bail!("Invalid image PLTE chunk entries exceed 256");
+    }
+
+    let mut entries = Vec::with_capacity(num_chunk_entries);
+    let Some(chunk_data_offset) = chunk.chunk_data_offset else {
+        bail!("PLTE chunk is missing its data offset");
+    };
+    file.seek(SeekFrom::Start(chunk_data_offset))?;
+
+    for _ in 0..num_chunk_entries {
+        let mut buffer = [0; 3];
+        file.read_exact(&mut buffer)?;
+
+        entries.push(buffer);
+    }
+
+    Ok(entries)
 }
