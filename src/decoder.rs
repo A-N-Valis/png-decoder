@@ -1,13 +1,16 @@
 use anyhow::{Result, anyhow, bail};
 use std::{fs::File, io::Read, path::Path};
 
-use crate::crc::{self, update_crc};
+use crate::{
+    crc::{self, update_crc},
+    ihdr::parse_ihdr,
+};
 
 #[derive(Debug)]
-struct ChunkLayout {
-    chunk_length: u32,
-    chunk_type: [u8; 4],
-    chunk_data_offset: Option<u64>,
+pub struct ChunkLayout {
+    pub chunk_length: u32,
+    pub chunk_type: [u8; 4],
+    pub chunk_data_offset: Option<u64>,
 }
 
 pub fn decoder(file_path: &Path) -> Result<()> {
@@ -15,7 +18,9 @@ pub fn decoder(file_path: &Path) -> Result<()> {
     validate_signature(&mut file)?;
 
     let parsed_chunks = parse_chunks(&mut file)?;
-    println!("{parsed_chunks:#?}");
+
+    let ihdr_chunk = parse_ihdr(&parsed_chunks, &mut file)?;
+    println!("{ihdr_chunk:#?}");
 
     Ok(())
 }
