@@ -21,6 +21,8 @@ pub struct ChunkLayout {
 struct ChunkIndex {
     plte_index: Option<usize>,
     trns_index: Option<usize>,
+    idat_index: usize,
+    idat_count: usize,
 }
 
 #[derive(Debug)]
@@ -58,6 +60,14 @@ pub fn decoder(file_path: &Path) -> Result<()> {
         })
         .transpose()?;
     println!("{trns_chunk:#?}");
+
+    let compressed_image_data = collect_idat(
+        &parsed_chunks,
+        chunk_index.idat_index,
+        chunk_index.idat_count,
+        &mut file,
+    )?;
+    println!("{compressed_image_data:#?}");
 
     Ok(())
 }
@@ -261,6 +271,8 @@ fn validate_chunk_structure(
     Ok(ChunkIndex {
         plte_index: plte_pos,
         trns_index: trns_pos,
+        idat_index: idat_pos,
+        idat_count,
     })
 }
 
@@ -376,4 +388,34 @@ fn parse_trns(
         }
         _ => unreachable!(),
     }
+}
+
+fn collect_idat(
+    parsed_chunks: &[ChunkLayout],
+    idat_index: usize,
+    idat_count: usize,
+    file: &mut File,
+) -> Result<Vec<u8>> {
+    let mut compressed_image_data = Vec::new();
+
+    for i in idat_index..(idat_index + idat_count) {
+        let idat_chunk = &parsed_chunks[i];
+
+        let Some(idat_data_offset) = idat_chunk.chunk_data_offset else {
+            continue;
+        };
+
+        file.seek(SeekFrom::Start(idat_data_offset))?;
+
+        let mut buffer = vec![0; idat_chunk.chunk_length as usize];
+        file.read_exact(&mut buffer)?;
+
+        compressed_image_data.extend_from_slice(&buffer);
+    }
+
+    if compressed_image_data.len() == 0 {
+        bail!("Invalid image expected total IDAT chunk size to be greater than 0");
+    }
+
+    Ok(compressed_image_data)
 }
