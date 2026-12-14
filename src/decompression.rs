@@ -2,21 +2,9 @@ use crate::ihdr::IHDRChunk;
 use anyhow::{Result, anyhow, bail};
 
 fn calculate_expected_decompressed_size(ihdr_chunk: &IHDRChunk) -> Result<u64> {
-    let samples_per_pixel = match ihdr_chunk.color_type {
-        0 => 1,
-        2 => 3,
-        3 => 1,
-        4 => 2,
-        6 => 4,
-        _ => unreachable!(),
-    };
-
-    let bits_per_pixel = samples_per_pixel * ihdr_chunk.bit_depth;
-
     match ihdr_chunk.interlace_method {
         0 => {
-            let packed_scanline_bytes =
-                ((ihdr_chunk.width as u64) * (bits_per_pixel as u64) + 7) / 8;
+            let packed_scanline_bytes = ihdr_chunk.scanline_data_size(ihdr_chunk.width as u64);
             let scanline_bytes_with_filter = packed_scanline_bytes + 1;
             let decompressed_size = (ihdr_chunk.height as u64)
                 .checked_mul(scanline_bytes_with_filter)
@@ -81,7 +69,7 @@ fn calculate_expected_decompressed_size(ihdr_chunk: &IHDRChunk) -> Result<u64> {
                 let pass_width = (width - x_start + x_step - 1) / x_step;
                 let pass_height = (height - y_start + y_step - 1) / y_step;
 
-                let packed_scanline_bytes = (pass_width * (bits_per_pixel as u64) + 7) / 8;
+                let packed_scanline_bytes = ihdr_chunk.scanline_data_size(pass_width);
                 let scanline_bytes_with_filter = packed_scanline_bytes + 1;
                 let decompressed_size = pass_height
                     .checked_mul(scanline_bytes_with_filter)

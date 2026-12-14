@@ -8,6 +8,7 @@ use std::{
 use crate::{
     crc::{self, update_crc},
     decompression::decompress_idat,
+    filter::reconstruct_scanlines,
     ihdr::{IHDRChunk, parse_ihdr},
 };
 
@@ -70,7 +71,8 @@ pub fn decoder(file_path: &Path) -> Result<()> {
     )?;
 
     let decompressed_image_data = decompress_idat(&ihdr_chunk, &compressed_image_data)?;
-    println!("{decompressed_image_data:#?}");
+    let unfiltered_image_data = reconstruct_scanlines(&decompressed_image_data, &ihdr_chunk)?;
+    println!("{unfiltered_image_data:#?}");
 
     Ok(())
 }

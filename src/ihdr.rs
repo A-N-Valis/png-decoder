@@ -16,6 +16,27 @@ pub struct IHDRChunk {
     pub interlace_method: u8,
 }
 
+impl IHDRChunk {
+    pub fn bits_per_pixel(&self) -> u8 {
+        let samples_per_pixel = match self.color_type {
+            0 => 1,
+            2 => 3,
+            3 => 1,
+            4 => 2,
+            6 => 4,
+            _ => unreachable!(),
+        };
+
+        let bits_per_pixel = samples_per_pixel * self.bit_depth;
+
+        return bits_per_pixel;
+    }
+
+    pub fn scanline_data_size(&self, width: u64) -> u64 {
+        (width * self.bits_per_pixel() as u64 + 7) / 8
+    }
+}
+
 pub fn parse_ihdr(parsed_chunks: &[ChunkLayout], file: &mut File) -> Result<IHDRChunk> {
     let chunk = &parsed_chunks[0];
 
