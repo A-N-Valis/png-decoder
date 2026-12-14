@@ -7,6 +7,7 @@ use std::{
 
 use crate::{
     crc::{self, update_crc},
+    decompression::decompress_idat,
     ihdr::{IHDRChunk, parse_ihdr},
 };
 
@@ -67,7 +68,9 @@ pub fn decoder(file_path: &Path) -> Result<()> {
         chunk_index.idat_count,
         &mut file,
     )?;
-    println!("{compressed_image_data:#?}");
+
+    let decompressed_image_data = decompress_idat(&ihdr_chunk, &compressed_image_data)?;
+    println!("{decompressed_image_data:#?}");
 
     Ok(())
 }

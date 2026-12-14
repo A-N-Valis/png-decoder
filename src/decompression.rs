@@ -1,7 +1,7 @@
 use crate::ihdr::IHDRChunk;
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 
-pub fn calculate_expected_decompressed_size(ihdr_chunk: &IHDRChunk) -> Result<u64> {
+fn calculate_expected_decompressed_size(ihdr_chunk: &IHDRChunk) -> Result<u64> {
     let samples_per_pixel = match ihdr_chunk.color_type {
         0 => 1,
         2 => 3,
@@ -96,4 +96,26 @@ pub fn calculate_expected_decompressed_size(ihdr_chunk: &IHDRChunk) -> Result<u6
         }
         _ => unreachable!(),
     }
+}
+
+pub fn decompress_idat(ihdr_chunk: &IHDRChunk, compressed_image_data: &[u8]) -> Result<Vec<u8>> {
+    let expected_decompressed_size =
+        usize::try_from(calculate_expected_decompressed_size(ihdr_chunk)?)?;
+    let decompressed_image_data =
+        fdeflate::decompress_to_vec_bounded(compressed_image_data, expected_decompressed_size)
+            .map_err(|err| match err {
+                fdeflate::BoundedDecompressionError::DecompressionError { inner } => {
+                    anyhow!("Failed to decompress IDAT stream: {inner:?}")
+                }
+
+                fdeflate::BoundedDecompressionError::OutputTooLarge { .. } => {
+                    anyhow!("Decompressed image data exceeds expected size")
+                }
+            })?;
+
+    if decompressed_image_data.len() != expected_decompressed_size {
+        bail!("Invalid image decompressed image data is less than expected size");
+    }
+
+    Ok(decompressed_image_data)
 }
