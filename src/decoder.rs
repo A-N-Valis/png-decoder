@@ -1,15 +1,15 @@
-use anyhow::{Result, anyhow, bail};
-use std::{
-    fs::File,
-    io::{Read, Seek, SeekFrom},
-    path::Path,
-};
-
 use crate::{
     crc::{self, update_crc},
     decompression::decompress_idat,
     filter::reconstruct_scanlines,
     ihdr::{IHDRChunk, parse_ihdr},
+    image::{DecodedImage, decode_image},
+};
+use anyhow::{Result, anyhow, bail};
+use std::{
+    fs::File,
+    io::{Read, Seek, SeekFrom},
+    path::Path,
 };
 
 #[derive(Debug)]
@@ -34,8 +34,8 @@ pub enum TRNSChunk {
     Indexed(Vec<u8>),
 }
 
-pub fn decoder(file_path: &Path) -> Result<()> {
-    let mut file = File::open(file_path)?;
+pub fn decoder(input_path: &Path) -> Result<DecodedImage> {
+    let mut file = File::open(input_path)?;
     validate_signature(&mut file)?;
 
     let parsed_chunks = parse_chunks(&mut file)?;
@@ -72,9 +72,9 @@ pub fn decoder(file_path: &Path) -> Result<()> {
 
     let decompressed_image_data = decompress_idat(&ihdr_chunk, &compressed_image_data)?;
     let unfiltered_image_data = reconstruct_scanlines(&decompressed_image_data, &ihdr_chunk)?;
-    println!("{unfiltered_image_data:#?}");
+    let image = decode_image(&unfiltered_image_data, &ihdr_chunk)?;
 
-    Ok(())
+    Ok(image)
 }
 
 fn validate_signature(file: &mut File) -> Result<()> {
