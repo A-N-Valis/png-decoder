@@ -10,6 +10,7 @@ pub struct DecodedImage {
 pub fn decode_image(unfiltered_image_data: &[u8], ihdr_chunk: &IHDRChunk) -> Result<DecodedImage> {
     let pixels = match ihdr_chunk.color_type {
         0 => match ihdr_chunk.bit_depth {
+            1 | 2 | 4 => decode_packed_greyscale(unfiltered_image_data, ihdr_chunk)?,
             8 => decode_greyscale8(unfiltered_image_data, false),
             16 => decode_greyscale16(unfiltered_image_data, false)?,
             _ => unreachable!(),
@@ -133,4 +134,48 @@ fn decode_greyscale16(unfiltered_image_data: &[u8], has_alpha: bool) -> Result<V
     }
 
     return Ok(rgba16_pixels);
+}
+
+fn extract_packed_samples(unfiltered_image_data: &[u8], ihdr_chunk: &IHDRChunk) -> Result<Vec<u8>> {
+    let mut unpacked_samples = Vec::new();
+
+    let bit_depth = ihdr_chunk.bit_depth;
+    let bitmask = (1u8 << bit_depth) - 1;
+
+    let scanline_data_size = ihdr_chunk.scanline_data_size(ihdr_chunk.width as u64);
+
+    for scanline in unfiltered_image_data.chunks_exact(usize::try_from(scanline_data_size)?) {
+        let mut samples_extracted = 0;
+        'row: for &data in scanline {
+            for i in 0..(8 / bit_depth) {
+                if samples_extracted == ihdr_chunk.width {
+                    break 'row;
+                }
+
+                let shift = 8 - (i + 1) * bit_depth;
+                unpacked_samples.push((data >> shift) & bitmask);
+
+                samples_extracted += 1;
+            }
+        }
+    }
+
+    return Ok(unpacked_samples);
+}
+
+fn decode_packed_greyscale(
+    unfiltered_image_data: &[u8],
+    ihdr_chunk: &IHDRChunk,
+) -> Result<Vec<[u16; 4]>> {
+    let unpacked_samples = extract_packed_samples(unfiltered_image_data, ihdr_chunk)?;
+    let scale_factor = 65535 / ((1 << ihdr_chunk.bit_depth) - 1);
+    let mut rgba16_pixels = Vec::with_capacity(unpacked_samples.len());
+
+    for data in unpacked_samples {
+        let greyscale_value = (data as u16) * scale_factor;
+
+        rgba16_pixels.push([greyscale_value, greyscale_value, greyscale_value, u16::MAX]);
+    }
+
+    Ok(rgba16_pixels)
 }
