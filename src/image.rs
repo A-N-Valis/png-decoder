@@ -7,7 +7,11 @@ pub struct DecodedImage {
     pub pixels: Vec<[u16; 4]>,
 }
 
-pub fn decode_image(unfiltered_image_data: &[u8], ihdr_chunk: &IHDRChunk) -> Result<DecodedImage> {
+pub fn decode_image(
+    unfiltered_image_data: &[u8],
+    ihdr_chunk: &IHDRChunk,
+    plte: Option<&[[u8; 3]]>,
+) -> Result<DecodedImage> {
     let pixels = match ihdr_chunk.color_type {
         0 => match ihdr_chunk.bit_depth {
             1 | 2 | 4 => decode_packed_greyscale(unfiltered_image_data, ihdr_chunk)?,
@@ -20,6 +24,14 @@ pub fn decode_image(unfiltered_image_data: &[u8], ihdr_chunk: &IHDRChunk) -> Res
             16 => decode_truecolor16(unfiltered_image_data, false)?,
             _ => unreachable!(),
         },
+        3 => {
+            let Some(plte) = plte else { unreachable!() };
+
+            match ihdr_chunk.bit_depth {
+                1 | 2 | 4 | 8 => decode_indexed(unfiltered_image_data, ihdr_chunk, plte)?,
+                _ => unreachable!(),
+            }
+        }
         4 => match ihdr_chunk.bit_depth {
             8 => decode_greyscale8(unfiltered_image_data, true),
             16 => decode_greyscale16(unfiltered_image_data, true)?,
@@ -140,7 +152,7 @@ fn extract_packed_samples(unfiltered_image_data: &[u8], ihdr_chunk: &IHDRChunk) 
     let mut unpacked_samples = Vec::new();
 
     let bit_depth = ihdr_chunk.bit_depth;
-    let bitmask = (1u8 << bit_depth) - 1;
+    let bitmask = u8::MAX >> (8 - bit_depth);
 
     let scanline_data_size = ihdr_chunk.scanline_data_size(ihdr_chunk.width as u64);
 
@@ -175,6 +187,34 @@ fn decode_packed_greyscale(
         let greyscale_value = (data as u16) * scale_factor;
 
         rgba16_pixels.push([greyscale_value, greyscale_value, greyscale_value, u16::MAX]);
+    }
+
+    Ok(rgba16_pixels)
+}
+
+fn decode_indexed(
+    unfiltered_image_data: &[u8],
+    ihdr_chunk: &IHDRChunk,
+    plte: &[[u8; 3]],
+) -> Result<Vec<[u16; 4]>> {
+    let indices = extract_packed_samples(unfiltered_image_data, ihdr_chunk)?;
+    let mut rgba16_pixels = Vec::with_capacity(indices.len());
+
+    for index in indices {
+        match plte.get(index as usize) {
+            Some(&[r, g, b]) => {
+                rgba16_pixels.push([
+                    (r as u16) * 257,
+                    (g as u16) * 257,
+                    (b as u16) * 257,
+                    u16::MAX,
+                ]);
+            }
+
+            None => {
+                rgba16_pixels.push([0, 0, 0, u16::MAX]);
+            }
+        }
     }
 
     Ok(rgba16_pixels)

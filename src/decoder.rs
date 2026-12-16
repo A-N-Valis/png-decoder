@@ -72,7 +72,7 @@ pub fn decoder(input_path: &Path) -> Result<DecodedImage> {
 
     let decompressed_image_data = decompress_idat(&ihdr_chunk, &compressed_image_data)?;
     let unfiltered_image_data = reconstruct_scanlines(&decompressed_image_data, &ihdr_chunk)?;
-    let image = decode_image(&unfiltered_image_data, &ihdr_chunk)?;
+    let image = decode_image(&unfiltered_image_data, &ihdr_chunk, plte_chunk.as_deref())?;
 
     Ok(image)
 }
