@@ -4,10 +4,12 @@ use anyhow::{Result, anyhow, bail};
 pub fn reconstruct_scanlines(
     decompressed_image_data: &[u8],
     ihdr_chunk: &IHDRChunk,
+    width: u32,
+    height: u32,
 ) -> Result<Vec<u8>> {
-    let scanline_data_size = ihdr_chunk.scanline_data_size(ihdr_chunk.width as u64);
+    let scanline_data_size = ihdr_chunk.scanline_data_size(width as u64);
     let filtered_scanline_size = usize::try_from(scanline_data_size + 1)?;
-    let unfiltered_image_size = (ihdr_chunk.height as u64)
+    let unfiltered_image_size = (height as u64)
         .checked_mul(scanline_data_size)
         .ok_or_else(|| anyhow!("Image unfiltered size exceeds u64 capacity"))?;
 
@@ -96,4 +98,56 @@ fn paeth_predictor(left_value: u8, up_value: u8, up_left_value: u8) -> u8 {
     } else {
         return up_left_value;
     }
+}
+
+pub fn reconstruct_adam7_passes(
+    decompressed_image_data: &[u8],
+    ihdr_chunk: &IHDRChunk,
+) -> Result<[Vec<u8>; 7]> {
+    let width = ihdr_chunk.width as u64;
+    let height = ihdr_chunk.height as u64;
+
+    let x_start_arr = [0, 4, 0, 2, 0, 1, 0];
+    let y_start_arr = [0, 0, 4, 0, 2, 0, 1];
+
+    let x_step_arr = [8, 8, 4, 4, 2, 2, 1];
+    let y_step_arr = [8, 8, 8, 4, 4, 2, 2];
+
+    let mut unfiltered_passes: [Vec<u8>; 7] = std::array::from_fn(|_| Vec::new());
+    let mut offset: usize = 0;
+
+    for i in 0..7 {
+        let x_start = x_start_arr[i];
+        let y_start = y_start_arr[i];
+
+        let x_step = x_step_arr[i];
+        let y_step = y_step_arr[i];
+
+        if width <= x_start || height <= y_start {
+            continue;
+        }
+
+        let pass_width = (width - x_start + x_step - 1) / x_step;
+        let pass_height = (height - y_start + y_step - 1) / y_step;
+
+        let scanline_data_size = ihdr_chunk.scanline_data_size(pass_width);
+        let filtered_pass_size = pass_height
+            .checked_mul(scanline_data_size + 1)
+            .ok_or_else(|| anyhow!("Filtered pass size exceeds u64 capacity"))?;
+
+        let end_offset: usize = offset
+            .checked_add(usize::try_from(filtered_pass_size)?)
+            .ok_or_else(|| anyhow!("Pass end offset exceeds usize capacity"))?;
+
+        let pass_data = decompressed_image_data
+            .get(offset..end_offset)
+            .ok_or_else(|| anyhow!("Pass data exceeds decompressed image boundary"))?;
+
+        unfiltered_passes[i] =
+            reconstruct_scanlines(pass_data, ihdr_chunk, pass_width as u32, pass_height as u32)?;
+
+        offset = end_offset;
+    }
+
+    return Ok(unfiltered_passes);
 }

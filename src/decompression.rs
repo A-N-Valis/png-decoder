@@ -17,50 +17,18 @@ fn calculate_expected_decompressed_size(ihdr_chunk: &IHDRChunk) -> Result<u64> {
             let height = ihdr_chunk.height as u64;
             let mut total_decompressed_size: u64 = 0;
 
-            for i in 1..8 {
-                let x_start = match i {
-                    1 => 0,
-                    2 => 4,
-                    3 => 0,
-                    4 => 2,
-                    5 => 0,
-                    6 => 1,
-                    7 => 0,
-                    _ => unreachable!(),
-                };
+            let x_start_arr = [0, 4, 0, 2, 0, 1, 0];
+            let y_start_arr = [0, 0, 4, 0, 2, 0, 1];
 
-                let y_start = match i {
-                    1 => 0,
-                    2 => 0,
-                    3 => 4,
-                    4 => 0,
-                    5 => 2,
-                    6 => 0,
-                    7 => 1,
-                    _ => unreachable!(),
-                };
+            let x_step_arr = [8, 8, 4, 4, 2, 2, 1];
+            let y_step_arr = [8, 8, 8, 4, 4, 2, 2];
 
-                let x_step = match i {
-                    1 => 8,
-                    2 => 8,
-                    3 => 4,
-                    4 => 4,
-                    5 => 2,
-                    6 => 2,
-                    7 => 1,
-                    _ => unreachable!(),
-                };
+            for i in 0..7 {
+                let x_start = x_start_arr[i];
+                let y_start = y_start_arr[i];
 
-                let y_step = match i {
-                    1 => 8,
-                    2 => 8,
-                    3 => 8,
-                    4 => 4,
-                    5 => 4,
-                    6 => 2,
-                    7 => 2,
-                    _ => unreachable!(),
-                };
+                let x_step = x_step_arr[i];
+                let y_step = y_step_arr[i];
 
                 if width <= x_start || height <= y_start {
                     continue;
