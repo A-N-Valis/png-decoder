@@ -1,9 +1,9 @@
 use crate::{
     crc::{self, update_crc},
     decompression::decompress_idat,
-    filter::reconstruct_scanlines,
+    filter::{reconstruct_adam7_passes, reconstruct_scanlines},
     ihdr::{IHDRChunk, parse_ihdr},
-    image::{DecodedImage, decode_image},
+    image::{DecodedImage, decode_adam7_image, decode_image},
 };
 use anyhow::{Result, anyhow, bail};
 use std::{
@@ -70,18 +70,33 @@ pub fn decoder(input_path: &Path) -> Result<DecodedImage> {
     )?;
 
     let decompressed_image_data = decompress_idat(&ihdr_chunk, &compressed_image_data)?;
-    let unfiltered_image_data = reconstruct_scanlines(
-        &decompressed_image_data,
-        &ihdr_chunk,
-        ihdr_chunk.width,
-        ihdr_chunk.height,
-    )?;
-    let image = decode_image(
-        &unfiltered_image_data,
-        &ihdr_chunk,
-        plte_chunk.as_deref(),
-        trns_chunk.as_ref(),
-    )?;
+
+    let image = if ihdr_chunk.interlace_method == 0 {
+        let unfiltered_image_data = reconstruct_scanlines(
+            &decompressed_image_data,
+            &ihdr_chunk,
+            ihdr_chunk.width,
+            ihdr_chunk.height,
+        )?;
+
+        decode_image(
+            &unfiltered_image_data,
+            &ihdr_chunk,
+            plte_chunk.as_deref(),
+            trns_chunk.as_ref(),
+            ihdr_chunk.width,
+            ihdr_chunk.height,
+        )?
+    } else {
+        let unfiltered_passes = reconstruct_adam7_passes(&decompressed_image_data, &ihdr_chunk)?;
+
+        decode_adam7_image(
+            &unfiltered_passes,
+            &ihdr_chunk,
+            plte_chunk.as_deref(),
+            trns_chunk.as_ref(),
+        )?
+    };
 
     Ok(image)
 }

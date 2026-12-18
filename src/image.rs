@@ -12,6 +12,8 @@ pub fn decode_image(
     ihdr_chunk: &IHDRChunk,
     plte: Option<&[[u8; 3]]>,
     trns_chunk: Option<&TRNSChunk>,
+    width: u32,
+    height: u32,
 ) -> Result<DecodedImage> {
     let pixels = match ihdr_chunk.color_type {
         0 => {
@@ -21,7 +23,7 @@ pub fn decode_image(
             };
             match ihdr_chunk.bit_depth {
                 1 | 2 | 4 => {
-                    decode_packed_greyscale(unfiltered_image_data, ihdr_chunk, trns_sample)?
+                    decode_packed_greyscale(unfiltered_image_data, ihdr_chunk, trns_sample, width)?
                 }
                 8 => decode_greyscale8(unfiltered_image_data, false, trns_sample),
                 16 => decode_greyscale16(unfiltered_image_data, false, trns_sample)?,
@@ -49,7 +51,7 @@ pub fn decode_image(
 
             match ihdr_chunk.bit_depth {
                 1 | 2 | 4 | 8 => {
-                    decode_indexed(unfiltered_image_data, ihdr_chunk, plte, alpha_values)?
+                    decode_indexed(unfiltered_image_data, ihdr_chunk, plte, alpha_values, width)?
                 }
                 _ => unreachable!(),
             }
@@ -66,6 +68,68 @@ pub fn decode_image(
         },
         _ => bail!("Image color type not supported"),
     };
+
+    Ok(DecodedImage {
+        width,
+        height,
+        pixels,
+    })
+}
+
+pub fn decode_adam7_image(
+    unfiltered_passes: &[Vec<u8>; 7],
+    ihdr_chunk: &IHDRChunk,
+    plte: Option<&[[u8; 3]]>,
+    trns_chunk: Option<&TRNSChunk>,
+) -> Result<DecodedImage> {
+    let width = ihdr_chunk.width as u64;
+    let height = ihdr_chunk.height as u64;
+
+    let x_start_arr = [0, 4, 0, 2, 0, 1, 0];
+    let y_start_arr = [0, 0, 4, 0, 2, 0, 1];
+
+    let x_step_arr = [8, 8, 4, 4, 2, 2, 1];
+    let y_step_arr = [8, 8, 8, 4, 4, 2, 2];
+
+    let pixel_count = usize::try_from(width * height)?;
+    let mut pixels = vec![[0u16; 4]; pixel_count];
+
+    for i in 0..7 {
+        let x_start = x_start_arr[i];
+        let y_start = y_start_arr[i];
+
+        let x_step = x_step_arr[i];
+        let y_step = y_step_arr[i];
+
+        if width <= x_start || height <= y_start {
+            continue;
+        }
+
+        let pass_width = (width - x_start + x_step - 1) / x_step;
+        let pass_height = (height - y_start + y_step - 1) / y_step;
+
+        let pass_image = decode_image(
+            &unfiltered_passes[i],
+            ihdr_chunk,
+            plte,
+            trns_chunk,
+            pass_width as u32,
+            pass_height as u32,
+        )?;
+
+        for (index, pixel) in pass_image.pixels.iter().enumerate() {
+            let index = index as u64;
+
+            let c = index % pass_width;
+            let r = index / pass_width;
+
+            let x = x_start + c * x_step;
+            let y = y_start + r * y_step;
+
+            let dest_index = usize::try_from(y * width + x)?;
+            pixels[dest_index] = *pixel;
+        }
+    }
 
     Ok(DecodedImage {
         width: ihdr_chunk.width,
@@ -191,19 +255,23 @@ fn decode_greyscale16(
     return Ok(rgba16_pixels);
 }
 
-fn extract_packed_samples(unfiltered_image_data: &[u8], ihdr_chunk: &IHDRChunk) -> Result<Vec<u8>> {
+fn extract_packed_samples(
+    unfiltered_image_data: &[u8],
+    ihdr_chunk: &IHDRChunk,
+    width: u32,
+) -> Result<Vec<u8>> {
     let mut unpacked_samples = Vec::new();
 
     let bit_depth = ihdr_chunk.bit_depth;
     let bitmask = u8::MAX >> (8 - bit_depth);
 
-    let scanline_data_size = ihdr_chunk.scanline_data_size(ihdr_chunk.width as u64);
+    let scanline_data_size = ihdr_chunk.scanline_data_size(width as u64);
 
     for scanline in unfiltered_image_data.chunks_exact(usize::try_from(scanline_data_size)?) {
         let mut samples_extracted = 0;
         'row: for &data in scanline {
             for i in 0..(8 / bit_depth) {
-                if samples_extracted == ihdr_chunk.width {
+                if samples_extracted == width {
                     break 'row;
                 }
 
@@ -222,8 +290,9 @@ fn decode_packed_greyscale(
     unfiltered_image_data: &[u8],
     ihdr_chunk: &IHDRChunk,
     trns_sample: Option<u16>,
+    width: u32,
 ) -> Result<Vec<[u16; 4]>> {
-    let unpacked_samples = extract_packed_samples(unfiltered_image_data, ihdr_chunk)?;
+    let unpacked_samples = extract_packed_samples(unfiltered_image_data, ihdr_chunk, width)?;
     let scale_factor = 65535 / ((1 << ihdr_chunk.bit_depth) - 1);
     let mut rgba16_pixels = Vec::with_capacity(unpacked_samples.len());
 
@@ -251,8 +320,9 @@ fn decode_indexed(
     ihdr_chunk: &IHDRChunk,
     plte: &[[u8; 3]],
     alpha_values: Option<&[u8]>,
+    width: u32,
 ) -> Result<Vec<[u16; 4]>> {
-    let indices = extract_packed_samples(unfiltered_image_data, ihdr_chunk)?;
+    let indices = extract_packed_samples(unfiltered_image_data, ihdr_chunk, width)?;
     let mut rgba16_pixels = Vec::with_capacity(indices.len());
 
     for index in indices {
